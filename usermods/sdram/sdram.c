@@ -10,10 +10,9 @@
 #define PREALLOCATED_SDRAM_PTR 0xC02EE000 // 0xC0000000+480*800*4*2
 #define PREALLOCATED_SDRAM_SIZE 0x100000  // ~1 MB
 
-/* Keep the display refresh buffer and large non-secret allocator outside the
- * FAT ramdisk. The preallocated region ends at 0xC03EE000. */
+/* Keep the display refresh buffer outside the FAT ramdisk. */
 #define SDRAM_START_ADDRESS ((size_t)0xC03FC800)
-#define SDRAM_END_ADDRESS   ((size_t)0xC0F00000)
+#define SDRAM_END_ADDRESS   ((size_t)0xC1000000)
 
 typedef struct _mp_obj_sdram_ramdevice_t {
     mp_obj_base_t base;
@@ -55,7 +54,7 @@ STATIC mp_obj_t sdram_ramdevice_readblocks(mp_obj_t self_in,
     mp_buffer_info_t buffer;
     mp_get_buffer_raise(buf, &buffer, MP_BUFFER_WRITE);
     size_t start = self->start + mp_obj_get_int(block_num)*self->block_size;
-    if(start+buffer.len >= SDRAM_END_ADDRESS){
+    if(start+buffer.len > SDRAM_END_ADDRESS){
         mp_raise_ValueError("Outer space...");
         return mp_const_none;
     }
@@ -70,7 +69,7 @@ STATIC mp_obj_t sdram_ramdevice_writeblocks(mp_obj_t self_in,
     mp_buffer_info_t buffer;
     mp_get_buffer_raise(buf, &buffer, MP_BUFFER_READ);
     size_t start = (self->start + mp_obj_get_int(block_num)*self->block_size);
-    if(start+buffer.len >= SDRAM_END_ADDRESS){
+    if(start+buffer.len > SDRAM_END_ADDRESS){
         mp_raise_ValueError("Outer space...");
         return mp_const_none;
     }

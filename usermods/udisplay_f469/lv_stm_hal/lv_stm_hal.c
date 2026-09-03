@@ -40,12 +40,18 @@ void tft_init(){
 }
 
 static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p){
+    static volatile uint32_t flush_errors;
 
 #if LV_COLOR_DEPTH == 32
-    if(area->x2 < area->x1 || area->y2 < area->y1 || !color_p) return;
-    BSP_LCD_DrawBitmapRaw(area->x1, area->y1,
+    if(area->x2 < area->x1 || area->y2 < area->y1 || !color_p) {
+        lv_disp_flush_ready(&disp_drv);
+        return;
+    }
+    if(BSP_LCD_DrawBitmapRaw(area->x1, area->y1,
         area->x2 - area->x1 + 1, area->y2 - area->y1 + 1,
-        LV_COLOR_DEPTH, color_p);
+        LV_COLOR_DEPTH, color_p) != LCD_OK) {
+        flush_errors++;
+    }
 #else
     /*The most simple case (but also the slowest) to put all pixels to the screen one-by-one*/
     uint16_t x, y;
