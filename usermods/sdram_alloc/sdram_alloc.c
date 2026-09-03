@@ -10,11 +10,13 @@
 #define SDRAM_ALLOC_SIZE ((size_t)(1024 * 1024))
 
 static size_t sdram_alloc_offset;
+static uint32_t sdram_alloc_generation = 1;
 
 typedef struct {
     mp_obj_base_t base;
     uint8_t *data;
     size_t len;
+    uint32_t generation;
 } sdram_alloc_buf_t;
 
 static mp_obj_t sdram_alloc_buf_make_new(const mp_obj_type_t *type,
@@ -24,11 +26,19 @@ static mp_obj_t sdram_alloc_buf_make_new(const mp_obj_type_t *type,
     o->base.type = type;
     o->data = NULL;
     o->len = 0;
+    o->generation = 0;
     return MP_OBJ_FROM_PTR(o);
+}
+
+static void sdram_alloc_buf_check_valid(const sdram_alloc_buf_t *self) {
+    if (self->data == NULL || self->generation != sdram_alloc_generation) {
+        mp_raise_msg(&mp_type_RuntimeError, "SDRAM buffer was reset");
+    }
 }
 
 static mp_obj_t sdram_alloc_buf_unary(mp_unary_op_t op, mp_obj_t self_in) {
     sdram_alloc_buf_t *self = MP_OBJ_TO_PTR(self_in);
+    sdram_alloc_buf_check_valid(self);
     if (op == MP_UNARY_OP_LEN) {
         return MP_OBJ_NEW_SMALL_INT(self->len);
     }
@@ -37,6 +47,7 @@ static mp_obj_t sdram_alloc_buf_unary(mp_unary_op_t op, mp_obj_t self_in) {
 
 static mp_obj_t sdram_alloc_buf_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
     sdram_alloc_buf_t *self = MP_OBJ_TO_PTR(self_in);
+    sdram_alloc_buf_check_valid(self);
     mp_int_t i = mp_obj_get_int(index);
     if (i < 0) {
         i += self->len;
@@ -57,6 +68,7 @@ static mp_int_t sdram_alloc_buf_getbuffer(mp_obj_t obj_in,
     mp_buffer_info_t *bufinfo, mp_uint_t flags) {
     (void)flags;
     sdram_alloc_buf_t *self = MP_OBJ_TO_PTR(obj_in);
+    sdram_alloc_buf_check_valid(self);
     bufinfo->buf = self->data;
     bufinfo->len = self->len;
     bufinfo->typecode = 'B';
@@ -81,6 +93,9 @@ static mp_obj_t sdram_alloc_alloc(mp_obj_t size_in) {
     if (size <= 0) {
         mp_raise_ValueError("size must be positive");
     }
+    if ((size_t)size > SDRAM_ALLOC_SIZE - 7) {
+        mp_raise_OSError(MP_ENOMEM);
+    }
     size = (size + 7) & ~7;
     if (sdram_alloc_offset + (size_t)size > SDRAM_ALLOC_SIZE) {
         mp_raise_OSError(MP_ENOMEM);
@@ -92,6 +107,7 @@ static mp_obj_t sdram_alloc_alloc(mp_obj_t size_in) {
     o->base.type = &sdram_alloc_buf_type;
     o->data = data;
     o->len = (size_t)size;
+    o->generation = sdram_alloc_generation;
     return MP_OBJ_FROM_PTR(o);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(sdram_alloc_alloc_obj, sdram_alloc_alloc);
@@ -99,6 +115,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(sdram_alloc_alloc_obj, sdram_alloc_alloc);
 static mp_obj_t sdram_alloc_reset(void) {
     memset((void *)SDRAM_ALLOC_BASE, 0, sdram_alloc_offset);
     sdram_alloc_offset = 0;
+    sdram_alloc_generation += 1;
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(sdram_alloc_reset_obj, sdram_alloc_reset);
