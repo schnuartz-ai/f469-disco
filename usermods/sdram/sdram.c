@@ -10,8 +10,10 @@
 #define PREALLOCATED_SDRAM_PTR 0xC02EE000 // 0xC0000000+480*800*4*2
 #define PREALLOCATED_SDRAM_SIZE 0x100000  // ~1 MB
 
-#define SDRAM_START_ADDRESS ((size_t)0xC03EE000)
-#define SDRAM_END_ADDRESS   ((size_t)0xC1000000)
+/* Keep the display refresh buffer and large non-secret allocator outside the
+ * FAT ramdisk. The preallocated region ends at 0xC03EE000. */
+#define SDRAM_START_ADDRESS ((size_t)0xC03FC800)
+#define SDRAM_END_ADDRESS   ((size_t)0xC0F00000)
 
 typedef struct _mp_obj_sdram_ramdevice_t {
     mp_obj_base_t base;

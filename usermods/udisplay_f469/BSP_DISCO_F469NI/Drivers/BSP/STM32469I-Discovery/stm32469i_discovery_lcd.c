@@ -1655,6 +1655,29 @@ static void LL_ConvertLineToARGB8888(void *pSrc, void *pDst, uint32_t xSize, uin
   }
 }
 
+static uint8_t LL_CopyARGB8888(void *pSrc, void *pDst, uint32_t xSize,
+                               uint32_t ySize, uint32_t outputOffset)
+{
+  hdma2d_eval.Init.Mode         = DMA2D_M2M;
+  hdma2d_eval.Init.ColorMode    = DMA2D_ARGB8888;
+  hdma2d_eval.Init.OutputOffset = outputOffset;
+  hdma2d_eval.LayerCfg[1].InputColorMode = CM_ARGB8888;
+  hdma2d_eval.LayerCfg[1].InputOffset = 0;
+  hdma2d_eval.LayerCfg[1].AlphaMode = DMA2D_NO_MODIF_ALPHA;
+  hdma2d_eval.LayerCfg[1].InputAlpha = 0xFF;
+  hdma2d_eval.Instance = DMA2D;
+
+  if(HAL_DMA2D_Init(&hdma2d_eval) != HAL_OK ||
+     HAL_DMA2D_ConfigLayer(&hdma2d_eval, 1) != HAL_OK ||
+     HAL_DMA2D_Start(&hdma2d_eval, (uint32_t)pSrc, (uint32_t)pDst,
+                     xSize, ySize) != HAL_OK ||
+     HAL_DMA2D_PollForTransfer(&hdma2d_eval, 10) != HAL_OK)
+  {
+    return LCD_ERROR;
+  }
+  return LCD_OK;
+}
+
 /**
   * @brief  Draws a raw bitmap in currently active layer.
   * 
@@ -1702,6 +1725,12 @@ uint8_t BSP_LCD_DrawBitmapRaw(uint32_t Xpos, uint32_t Ypos, uint32_t Width, uint
     if((uint32_t)pPixelData & 0x3) return LCD_ERROR;
   }
   else return LCD_ERROR;
+
+  if (ColorBits == 32)
+  {
+    return LL_CopyARGB8888((void *)pPixelData, (void *)Address, Width, Height,
+                           BSP_LCD_GetXSize() - Width);
+  }
 
   /* Convert picture to ARGB8888 pixel format */
   while(Height--)

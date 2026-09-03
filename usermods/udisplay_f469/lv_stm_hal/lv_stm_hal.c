@@ -20,8 +20,9 @@ void tft_init(){
     BSP_LCD_Clear(0xFFFFFFFF);
     BSP_LCD_SetBackColor(0xFFFFFFFF);
 
-	// FIXME: try two full-screen buffers in SRAM
-	static lv_color_t disp_buf1[LV_HOR_RES_MAX * 30];
+    // Keep the LVGL draw buffer outside the MicroPython SRAM heap. The first
+    // 1 MiB after the two display framebuffers is reserved for this purpose.
+    static lv_color_t * const disp_buf1 = (lv_color_t *)0xC03EE000;
 	static lv_disp_buf_t buf;
 	lv_disp_buf_init(&buf, disp_buf1, NULL, LV_HOR_RES_MAX * 30);
 	lv_disp_drv_init(&disp_drv);
@@ -41,16 +42,10 @@ void tft_init(){
 static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p){
 
 #if LV_COLOR_DEPTH == 32
-    /* Copy pixed data line by line using DMA */
-    uint8_t result = LCD_ERROR;
-
-    if(area->x2 >= area->x1 && area->y2 >= area->y1 && color_p) {
-      result = BSP_LCD_DrawBitmapRaw( area->x1, area->y1, 
-                                      area->x2 - area->x1 + 1, 
-                                      area->y2 - area->y1 + 1,
-                                      LV_COLOR_DEPTH, color_p );
-    }
-    if(result != LCD_OK) return;
+    if(area->x2 < area->x1 || area->y2 < area->y1 || !color_p) return;
+    BSP_LCD_DrawBitmapRaw(area->x1, area->y1,
+        area->x2 - area->x1 + 1, area->y2 - area->y1 + 1,
+        LV_COLOR_DEPTH, color_p);
 #else
     /*The most simple case (but also the slowest) to put all pixels to the screen one-by-one*/
     uint16_t x, y;
