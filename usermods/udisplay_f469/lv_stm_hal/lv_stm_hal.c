@@ -4,8 +4,18 @@
 #include "lvgl/src/indev/lv_indev.h"
 #include "stm32469i_discovery_lcd.h"
 #include "stm32469i_discovery_ts.h"
+#include "../../sdram_layout.h"
 
 static void tft_flush(lv_display_t * disp, const lv_area_t * area, uint8_t * px_map);
+
+/*
+ * The two 480x800x32-bit LCD framebuffers occupy SDRAM through 0xC02EDFFF.
+ * Keep LVGL's 30-line partial draw buffer in the following preallocated SDRAM
+ * region instead of consuming 57,600 bytes of the MicroPython SRAM heap.
+ * usermods/sdram/sdram.c starts its RAM disk at 0xC03FC800, beyond this buffer.
+ */
+#define LVGL_DRAW_BUFFER_ADDRESS ((lv_color_t *)SPECTER_LVGL_DRAW_BUFFER_ADDRESS)
+#define LVGL_DRAW_BUFFER_PIXELS  (LV_HOR_RES_MAX * 30)
 
 void tft_init(void) {
     BSP_LCD_Init();
@@ -14,11 +24,11 @@ void tft_init(void) {
     BSP_LCD_Clear(0xFFFFFFFF);
     BSP_LCD_SetBackColor(0xFFFFFFFF);
 
-	// FIXME: try two full-screen buffers in SRAM
-	static lv_color_t buf1[LV_HOR_RES_MAX * 30];
     lv_display_t *disp = lv_display_create(LV_HOR_RES_MAX, LV_VER_RES_MAX);
     lv_display_set_flush_cb(disp, tft_flush);
-    lv_display_set_buffers(disp, buf1, NULL, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(disp, LVGL_DRAW_BUFFER_ADDRESS, NULL,
+                           LVGL_DRAW_BUFFER_PIXELS * sizeof(lv_color_t),
+                           LV_DISPLAY_RENDER_MODE_PARTIAL);
 }
 
 static void tft_flush(lv_display_t * disp, const lv_area_t * area, uint8_t * px_map) {

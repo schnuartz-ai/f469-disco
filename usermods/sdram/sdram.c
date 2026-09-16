@@ -6,14 +6,20 @@
 
 // works only together with udisplay module, for now...
 #include "stm32469i_discovery_sdram.h"
+#include "../sdram_layout.h"
 
 #if MODULE_SDRAM_ENABLED
 
 #define PREALLOCATED_SDRAM_PTR 0xC02EE000 // 0xC0000000+480*800*4*2
 #define PREALLOCATED_SDRAM_SIZE 0x100000  // ~1 MB
 
-#define SDRAM_START_ADDRESS ((size_t)0xC03EE000)
-#define SDRAM_END_ADDRESS   ((size_t)0xC1000000)
+/*
+ * 0xC03EE000..0xC03FC0FF is the LVGL 480x30x32-bit draw buffer.  Start the
+ * volatile RAM disk after it, on a 2 KiB boundary, so display refreshes and
+ * temporary files can never overwrite each other.
+ */
+#define SDRAM_START_ADDRESS ((size_t)SPECTER_SDRAM_RAMDISK_ADDRESS)
+#define SDRAM_END_ADDRESS   ((size_t)SPECTER_SDRAM_END_ADDRESS)
 
 typedef struct _mp_obj_sdram_ramdevice_t {
     mp_obj_base_t base;
