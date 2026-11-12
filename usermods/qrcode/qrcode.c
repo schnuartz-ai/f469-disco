@@ -1,32 +1,62 @@
 // Include required definitions first.
 #include "py/obj.h"
+#include "py/objstr.h"
 #include "py/runtime.h"
 #include "py/builtin.h"
 #include "qrcodegen.h"
 #include "string.h"
 
+// The QR standard's maximum payloads at version 40 and low error correction.
+// Text can be longer than the QR scratch buffer when numeric/alphanumeric
+// encoding compresses it; binary data must fit in the scratch buffer itself.
+#define QRCODE_MAX_NUMERIC_LEN 7089
+#define QRCODE_MAX_BINARY_LEN  2953
+
 static bool _qrcode_encode(uint8_t * qrcode, mp_obj_t text_obj){
     mp_buffer_info_t bufinfo;
     mp_get_buffer_raise(text_obj, &bufinfo, MP_BUFFER_READ);
 
-    enum qrcodegen_Ecc errCorLvl = qrcodegen_Ecc_LOW;  // Error correction level
-    
+    // No QR code can contain more than this, even in numeric mode. Reject
+    // before scanning or allocating storage for host-controlled buffers.
+    if (bufinfo.len > QRCODE_MAX_NUMERIC_LEN) {
+        return false;
+    }
+
+    enum qrcodegen_Ecc errCorLvl = qrcodegen_Ecc_LOW;
     uint8_t tempBuffer[qrcodegen_BUFFER_LEN_MAX];
-    memcpy(tempBuffer, bufinfo.buf, bufinfo.len);
-    bool ok = false;
-    bool is_bytes = false;
-    for(int i = 0; i < bufinfo.len; i++){
-        if(tempBuffer[i] == 0){ // \x00 will cut the byte array
-            is_bytes = true;
+
+    // Embedded NULs require byte mode. Check the length before copying into
+    // the scratch buffer, including for memoryviews and other buffer objects.
+    if (bufinfo.len > 0 && memchr(bufinfo.buf, 0, bufinfo.len) != NULL) {
+        if (bufinfo.len > QRCODE_MAX_BINARY_LEN ||
+                bufinfo.len > sizeof(tempBuffer)) {
+            return false;
         }
-    }
-    if(is_bytes){
-        ok = qrcodegen_encodeBinary(tempBuffer, bufinfo.len, qrcode, errCorLvl,
-            qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true);
-    }else{
-        ok = qrcodegen_encodeText(bufinfo.buf, tempBuffer, qrcode, errCorLvl,
+        memcpy(tempBuffer, bufinfo.buf, bufinfo.len);
+        return qrcodegen_encodeBinary(tempBuffer, bufinfo.len, qrcode, errCorLvl,
             qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true);
     }
+
+    // MicroPython guarantees NUL-terminated storage for str and bytes.
+    // Avoid an extra heap allocation for these common QR payloads.
+    if (mp_obj_is_str_or_bytes(text_obj)) {
+        return qrcodegen_encodeText(mp_obj_str_get_str(text_obj), tempBuffer,
+            qrcode, errCorLvl, qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
+            qrcodegen_Mask_AUTO, true);
+    }
+
+    // The general buffer protocol does not promise a terminating NUL: a
+    // memoryview can end in the middle of its backing object. Give the text
+    // encoder a bounded copy so strlen() cannot read beyond the input.
+    vstr_t text;
+    vstr_init_len(&text, bufinfo.len);
+    if (bufinfo.len > 0) {
+        memcpy(text.buf, bufinfo.buf, bufinfo.len);
+    }
+    text.buf[bufinfo.len] = '\0';
+    bool ok = qrcodegen_encodeText(text.buf, tempBuffer, qrcode, errCorLvl,
+        qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true);
+    vstr_clear(&text);
     return ok;
 }
 
