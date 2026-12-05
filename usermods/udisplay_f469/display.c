@@ -9,6 +9,7 @@
 STATIC mp_obj_t display_init(){
     lv_init();
     tft_init();
+    if(!tft_healthy()) mp_raise_msg(&mp_type_RuntimeError, "display buffer initialization failed");
     touchpad_init();
     return mp_const_none;
 }
@@ -16,8 +17,10 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_0(display_init_obj, display_init);
 
 STATIC mp_obj_t display_update(mp_obj_t dt_obj){
     uint32_t dt = mp_obj_get_int(dt_obj);
+    if(!tft_healthy()) mp_raise_msg(&mp_type_RuntimeError, "display buffer failure; reinitialize display");
     lv_tick_inc(dt);
     lv_task_handler();
+    if(!tft_present()) mp_raise_msg(&mp_type_RuntimeError, "display buffer swap failed");
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(display_update_obj, display_update);
@@ -36,6 +39,7 @@ STATIC mp_obj_t display_off(){
 STATIC MP_DEFINE_CONST_FUN_OBJ_0(display_off_obj, display_off);
 
 STATIC mp_obj_t display_set_rotation(mp_obj_t rot_obj){
+    if(!tft_healthy()) mp_raise_msg(&mp_type_RuntimeError, "display buffer failure; restart device");
     int rot_int = mp_obj_get_int(rot_obj);
     if(rot_int < 0 || rot_int > 1){
         mp_raise_ValueError("Rotation can be 0 or 1");
@@ -50,6 +54,7 @@ STATIC mp_obj_t display_set_rotation(mp_obj_t rot_obj){
     BSP_LCD_SelectLayer(LTDC_ACTIVE_LAYER_BACKGROUND);
     BSP_LCD_Clear(0xFFFFFFFF);
     BSP_LCD_SetBackColor(0xFFFFFFFF);
+    if(!tft_reset_buffers()) mp_raise_msg(&mp_type_RuntimeError, "display buffer initialization failed");
     return mp_const_none;
 }
 

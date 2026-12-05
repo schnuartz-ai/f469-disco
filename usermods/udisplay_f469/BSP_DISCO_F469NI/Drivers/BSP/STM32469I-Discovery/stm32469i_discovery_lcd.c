@@ -1671,7 +1671,7 @@ static uint8_t LL_CopyARGB8888(void *pSrc, void *pDst, uint32_t xSize,
      HAL_DMA2D_ConfigLayer(&hdma2d_eval, 1) != HAL_OK ||
      HAL_DMA2D_Start(&hdma2d_eval, (uint32_t)pSrc, (uint32_t)pDst,
                      xSize, ySize) != HAL_OK ||
-     HAL_DMA2D_PollForTransfer(&hdma2d_eval, 10) != HAL_OK)
+     HAL_DMA2D_PollForTransfer(&hdma2d_eval, 100) != HAL_OK)
   {
     return LCD_ERROR;
   }
@@ -1692,6 +1692,14 @@ static uint8_t LL_CopyARGB8888(void *pSrc, void *pDst, uint32_t xSize,
 uint8_t BSP_LCD_DrawBitmapRaw(uint32_t Xpos, uint32_t Ypos, uint32_t Width, uint32_t Height, 
                               uint32_t ColorBits, const void *pPixelData)
 {
+  return BSP_LCD_DrawBitmapRawTo(hltdc_eval.LayerCfg[ActiveLayer].FBStartAdress,
+                                 Xpos, Ypos, Width, Height, ColorBits, pPixelData);
+}
+
+uint8_t BSP_LCD_DrawBitmapRawTo(uint32_t Framebuffer, uint32_t Xpos, uint32_t Ypos,
+                                uint32_t Width, uint32_t Height, uint32_t ColorBits,
+                                const void *pPixelData)
+{
   uint32_t Address;
   uint32_t InputColorMode = 0;
   const uint8_t *src_buf = (const uint8_t*)pPixelData;
@@ -1706,7 +1714,7 @@ uint8_t BSP_LCD_DrawBitmapRaw(uint32_t Xpos, uint32_t Ypos, uint32_t Width, uint
   }
 
   /* Set the address */
-  Address = hltdc_eval.LayerCfg[ActiveLayer].FBStartAdress + (((BSP_LCD_GetXSize()*Ypos) + Xpos)*(4));
+  Address = Framebuffer + (((BSP_LCD_GetXSize()*Ypos) + Xpos)*(4));
 
   /* Get the layer pixel format and check buffer alignment*/
   if (ColorBits == 32)
