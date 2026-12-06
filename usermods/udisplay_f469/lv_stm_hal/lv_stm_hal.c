@@ -7,15 +7,14 @@
 static lv_disp_drv_t disp_drv;
 static lv_disp_t * disp;
 
-/* Two 480x800 ARGB8888 frames end at 0xC02EE000, immediately before
- * the separate Liquid proof workspace. The LVGL draw buffer and ramdisk
- * begin at 0xC03EE000 and 0xC03FC800 respectively. */
-#define FRAME_BYTES (480u * 800u * 4u)
-#define FRAME_A LCD_FB_START_ADDRESS
-#define FRAME_B (FRAME_A + FRAME_BYTES)
-#if LV_COLOR_DEPTH != 32 || LV_HOR_RES_MAX * LV_VER_RES_MAX != 480 * 800
+/* Layout shared with the SDRAM block device and the Liquid workspace. */
+#include "sdram_layout.h"
+#define FRAME_A F469_SDRAM_FRAME_A
+#define FRAME_B F469_SDRAM_FRAME_B
+#if LV_COLOR_DEPTH != 32 || LV_HOR_RES_MAX != F469_LCD_WIDTH || LV_VER_RES_MAX != F469_LCD_HEIGHT
 #error "The F469 double buffer requires a 480x800 ARGB8888 display"
 #endif
+typedef char f469_pixel_size_check[(sizeof(lv_color_t) == F469_LCD_PIXEL_BYTES) ? 1 : -1];
 extern LTDC_HandleTypeDef hltdc_eval;
 static uint32_t front_fb = FRAME_A;
 static uint32_t back_fb = FRAME_B;
@@ -85,11 +84,10 @@ void tft_init(){
     BSP_LCD_SetBackColor(0xFFFFFFFF);
     tft_reset_buffers();
 
-    // Keep the LVGL draw buffer outside the MicroPython SRAM heap. The first
-    // 1 MiB after the two display framebuffers is reserved for this purpose.
-    static lv_color_t * const disp_buf1 = (lv_color_t *)0xC03EE000;
+    // Keep the LVGL draw buffer outside the MicroPython SRAM heap.
+    static lv_color_t * const disp_buf1 = (lv_color_t *)F469_SDRAM_DRAW_START;
 	static lv_disp_buf_t buf;
-	lv_disp_buf_init(&buf, disp_buf1, NULL, LV_HOR_RES_MAX * 30);
+	lv_disp_buf_init(&buf, disp_buf1, NULL, F469_LCD_WIDTH * F469_LCD_DRAW_ROWS);
 	lv_disp_drv_init(&disp_drv);
 
 

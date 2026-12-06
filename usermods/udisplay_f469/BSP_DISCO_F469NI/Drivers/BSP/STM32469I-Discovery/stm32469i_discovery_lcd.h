@@ -60,7 +60,8 @@
 /** 
   * @brief  LCD FB_StartAddress  
   */
-#define LCD_FB_START_ADDRESS       ((uint32_t)0xC0000000)
+#include "sdram_layout.h"
+#define LCD_FB_START_ADDRESS       ((uint32_t)F469_SDRAM_FRAME_A)
    
 /** @brief Maximum number of LTDC layers
  */

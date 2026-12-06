@@ -7,13 +7,12 @@
 // works only together with udisplay module, for now...
 #include "stm32469i_discovery_sdram.h"
 #include "sdram_bounds.h"
+#include "sdram_layout.h"
 
-#define PREALLOCATED_SDRAM_PTR 0xC02EE000 // 0xC0000000+480*800*4*2
-#define PREALLOCATED_SDRAM_SIZE 0x100000  // ~1 MB
-
-/* Keep the display refresh buffer outside the FAT ramdisk. */
-#define SDRAM_START_ADDRESS ((size_t)0xC03FC800)
-#define SDRAM_END_ADDRESS   ((size_t)0xC1000000)
+#define PREALLOCATED_SDRAM_PTR F469_SDRAM_PROOF_START
+#define PREALLOCATED_SDRAM_SIZE F469_SDRAM_PROOF_SIZE
+#define SDRAM_START_ADDRESS ((size_t)F469_SDRAM_RAMDISK_START)
+#define SDRAM_END_ADDRESS   ((size_t)F469_SDRAM_END)
 
 typedef struct _mp_obj_sdram_ramdevice_t {
     mp_obj_base_t base;
