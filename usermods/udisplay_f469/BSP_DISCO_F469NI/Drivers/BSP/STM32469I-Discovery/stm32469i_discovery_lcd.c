@@ -1656,13 +1656,13 @@ static void LL_ConvertLineToARGB8888(void *pSrc, void *pDst, uint32_t xSize, uin
 }
 
 static uint8_t LL_CopyARGB8888(void *pSrc, void *pDst, uint32_t xSize,
-                               uint32_t ySize, uint32_t outputOffset)
+                               uint32_t ySize, uint32_t inputOffset, uint32_t outputOffset)
 {
   hdma2d_eval.Init.Mode         = DMA2D_M2M;
   hdma2d_eval.Init.ColorMode    = DMA2D_ARGB8888;
   hdma2d_eval.Init.OutputOffset = outputOffset;
   hdma2d_eval.LayerCfg[1].InputColorMode = CM_ARGB8888;
-  hdma2d_eval.LayerCfg[1].InputOffset = 0;
+  hdma2d_eval.LayerCfg[1].InputOffset = inputOffset;
   hdma2d_eval.LayerCfg[1].AlphaMode = DMA2D_NO_MODIF_ALPHA;
   hdma2d_eval.LayerCfg[1].InputAlpha = 0xFF;
   hdma2d_eval.Instance = DMA2D;
@@ -1696,6 +1696,27 @@ uint8_t BSP_LCD_DrawBitmapRaw(uint32_t Xpos, uint32_t Ypos, uint32_t Width, uint
                                  Xpos, Ypos, Width, Height, ColorBits, pPixelData);
 }
 
+/* Copy a rectangle between the two known full-screen buffers. Both
+ * source and destination rows have the full display pitch. */
+uint8_t BSP_LCD_CopyFramebufferRect(uint32_t Source, uint32_t Destination,
+                                    uint32_t Xpos, uint32_t Ypos,
+                                    uint32_t Width, uint32_t Height)
+{
+  if (Source == Destination ||
+      (Source != F469_SDRAM_FRAME_A && Source != F469_SDRAM_FRAME_B) ||
+      (Destination != F469_SDRAM_FRAME_A && Destination != F469_SDRAM_FRAME_B) ||
+      BSP_LCD_GetXSize() != F469_LCD_WIDTH || BSP_LCD_GetYSize() != F469_LCD_HEIGHT ||
+      !Width || !Height || Xpos >= F469_LCD_WIDTH || Ypos >= F469_LCD_HEIGHT ||
+      Width > F469_LCD_WIDTH - Xpos || Height > F469_LCD_HEIGHT - Ypos)
+  {
+    return LCD_ERROR;
+  }
+  uint32_t offset = (Ypos * F469_LCD_WIDTH + Xpos) * F469_LCD_PIXEL_BYTES;
+  uint32_t stride = F469_LCD_WIDTH - Width;
+  return LL_CopyARGB8888((void *)(Source + offset), (void *)(Destination + offset),
+                         Width, Height, stride, stride);
+}
+
 uint8_t BSP_LCD_DrawBitmapRawTo(uint32_t Framebuffer, uint32_t Xpos, uint32_t Ypos,
                                 uint32_t Width, uint32_t Height, uint32_t ColorBits,
                                 const void *pPixelData)
@@ -1706,9 +1727,10 @@ uint8_t BSP_LCD_DrawBitmapRawTo(uint32_t Framebuffer, uint32_t Xpos, uint32_t Yp
   uint32_t src_increment = Width * (ColorBits >> 3);
   uint32_t dst_increment = BSP_LCD_GetXSize() * 4;
 
-  /* Validate parameters */
+  /* Validate parameters without overflowing unsigned coordinate arithmetic. */
   if( !Width || !Height || !ColorBits || !pPixelData ||
-      Xpos + Width > BSP_LCD_GetXSize() || Ypos + Height > BSP_LCD_GetYSize() ) 
+      Xpos >= BSP_LCD_GetXSize() || Ypos >= BSP_LCD_GetYSize() ||
+      Width > BSP_LCD_GetXSize() - Xpos || Height > BSP_LCD_GetYSize() - Ypos ) 
   {
     return LCD_ERROR;
   }
@@ -1737,7 +1759,7 @@ uint8_t BSP_LCD_DrawBitmapRawTo(uint32_t Framebuffer, uint32_t Xpos, uint32_t Yp
   if (ColorBits == 32)
   {
     return LL_CopyARGB8888((void *)pPixelData, (void *)Address, Width, Height,
-                           BSP_LCD_GetXSize() - Width);
+                           0, BSP_LCD_GetXSize() - Width);
   }
 
   /* Convert picture to ARGB8888 pixel format */

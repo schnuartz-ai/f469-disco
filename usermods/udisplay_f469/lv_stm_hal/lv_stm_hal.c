@@ -9,6 +9,7 @@ static lv_disp_t * disp;
 
 /* Layout shared with the SDRAM block device and the Liquid workspace. */
 #include "sdram_layout.h"
+#include "dirty_regions.h"
 #define FRAME_A F469_SDRAM_FRAME_A
 #define FRAME_B F469_SDRAM_FRAME_B
 #if LV_COLOR_DEPTH != 32 || LV_HOR_RES_MAX != F469_LCD_WIDTH || LV_VER_RES_MAX != F469_LCD_HEIGHT
@@ -18,21 +19,28 @@ typedef char f469_pixel_size_check[(sizeof(lv_color_t) == F469_LCD_PIXEL_BYTES) 
 extern LTDC_HandleTypeDef hltdc_eval;
 static uint32_t front_fb = FRAME_A;
 static uint32_t back_fb = FRAME_B;
-static int frame_dirty;
+static f469_dirty_regions_t dirty;
 static int display_fault;
 
 /* Synchronize the spare buffer after each flip. LVGL v6 draws partial
  * rectangles, so both buffers must contain the same complete frame before
  * the next refresh. DMA2D runs synchronously and never writes to scanout. */
 static int copy_front_to_back(void) {
-    return BSP_LCD_DrawBitmapRawTo(back_fb, 0, 0, BSP_LCD_GetXSize(),
-        BSP_LCD_GetYSize(), 32, (const void *)front_fb) == LCD_OK;
+    for (uint8_t i = 0; i < dirty.count; ++i) {
+        f469_dirty_rect_t rect = dirty.rects[i];
+        if (BSP_LCD_CopyFramebufferRect(front_fb, back_fb, rect.x1, rect.y1,
+                rect.x2 - rect.x1 + 1, rect.y2 - rect.y1 + 1) != LCD_OK) {
+            return 0;
+        }
+    }
+    f469_dirty_reset(&dirty);
+    return 1;
 }
 
 int tft_reset_buffers(void) {
     front_fb = FRAME_A;
     back_fb = FRAME_B;
-    frame_dirty = 0;
+    f469_dirty_full(&dirty);
     display_fault = !copy_front_to_back();
     return !display_fault;
 }
@@ -41,7 +49,7 @@ int tft_healthy(void) { return !display_fault; }
 
 int tft_present(void) {
     if(display_fault) return 0;
-    if(!frame_dirty) return 1;
+    if(!dirty.count) return 1;
 
     /* Program the shadow address, then request the hardware reload at the
      * next vertical blank. Poll the reload bit rather than enabling a new
@@ -65,7 +73,6 @@ int tft_present(void) {
     uint32_t old_front = front_fb;
     front_fb = back_fb;
     back_fb = old_front;
-    frame_dirty = 0;
     if(!copy_front_to_back()) display_fault = 1;
     return !display_fault;
 }
@@ -104,8 +111,8 @@ void tft_init(){
 
 static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p){
 #if LV_COLOR_DEPTH == 32
-    if(display_fault || area->x1 < 0 || area->y1 < 0 ||
-       area->x2 < area->x1 || area->y2 < area->y1 || !color_p) {
+    if(display_fault || !area || !color_p ||
+       !f469_dirty_valid(area->x1, area->y1, area->x2, area->y2)) {
         display_fault = 1;
         lv_disp_flush_ready(drv);
         return;
@@ -114,7 +121,9 @@ static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * 
         area->x2 - area->x1 + 1, area->y2 - area->y1 + 1,
         LV_COLOR_DEPTH, color_p) != LCD_OK) {
         display_fault = 1;
-    } else frame_dirty = 1;
+    } else if (!f469_dirty_add(&dirty, area->x1, area->y1, area->x2, area->y2)) {
+        display_fault = 1;
+    }
 #else
     /*The most simple case (but also the slowest) to put all pixels to the screen one-by-one*/
     uint16_t x, y;
