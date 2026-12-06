@@ -6,6 +6,7 @@
 
 // works only together with udisplay module, for now...
 #include "stm32469i_discovery_sdram.h"
+#include "sdram_bounds.h"
 
 #define PREALLOCATED_SDRAM_PTR 0xC02EE000 // 0xC0000000+480*800*4*2
 #define PREALLOCATED_SDRAM_SIZE 0x100000  // ~1 MB
@@ -54,27 +55,13 @@ STATIC size_t sdram_ramdevice_get_start(mp_obj_sdram_ramdevice_t *self,
                                         mp_obj_t block_num_obj,
                                         size_t buffer_len) {
     mp_int_t block_num = mp_obj_get_int(block_num_obj);
-    if (self->block_size == 0 ||
-        self->start < SDRAM_START_ADDRESS ||
-        self->start > SDRAM_END_ADDRESS ||
-        self->len > SDRAM_END_ADDRESS - self->start) {
-        mp_raise_ValueError("Invalid SDRAM block device range");
+    size_t address;
+    if (!sdram_get_block_start(SDRAM_START_ADDRESS, SDRAM_END_ADDRESS,
+                               self->start, self->len, self->block_size,
+                               block_num, buffer_len, &address)) {
+        mp_raise_ValueError("Invalid SDRAM block range");
     }
-    if (block_num < 0) {
-        mp_raise_ValueError("Negative SDRAM block number");
-    }
-    if (buffer_len % self->block_size != 0) {
-        mp_raise_ValueError("Block buffer length is not aligned");
-    }
-
-    size_t block_count = self->len / self->block_size;
-    size_t block_offset = (size_t)block_num;
-    size_t buffer_blocks = buffer_len / self->block_size;
-    if (block_offset > block_count ||
-        buffer_blocks > block_count - block_offset) {
-        mp_raise_ValueError("SDRAM block range out of bounds");
-    }
-    return self->start + block_offset * self->block_size;
+    return address;
 }
 
 STATIC mp_obj_t sdram_ramdevice_readblocks(mp_obj_t self_in, 
