@@ -5,7 +5,6 @@
 #include "stm32469i_discovery_ts.h"
 
 static lv_disp_drv_t disp_drv;
-static lv_disp_t * disp;
 
 /* Layout shared with the SDRAM block device and the Liquid workspace. */
 #include "sdram_layout.h"
@@ -77,11 +76,7 @@ int tft_present(void) {
     return !display_fault;
 }
 
-/*These 3 functions are needed by LittlevGL*/
 static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p);
-static void gpu_mem_blend(lv_disp_drv_t * drv, lv_color_t * dest, const lv_color_t * src, uint32_t length, lv_opa_t opa);
-static void gpu_mem_fill(lv_disp_drv_t * disp_drv, lv_color_t * dest_buf, lv_coord_t dest_width,
-        const lv_area_t * fill_area, lv_color_t color);
 
 void tft_init(){
     BSP_LCD_Init();
@@ -100,17 +95,11 @@ void tft_init(){
 
 	disp_drv.buffer = &buf;
 	disp_drv.flush_cb = tft_flush;
-// #if TFT_USE_GPU != 0
-  // DMA2D_Config();
-  // disp_drv.gpu_blend_cb = gpu_mem_blend;
-  // disp_drv.gpu_fill_cb = gpu_mem_fill;
-// #endif
-	disp = lv_disp_drv_register(&disp_drv);
+	if (!lv_disp_drv_register(&disp_drv)) display_fault = 1;
 
 }
 
 static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p){
-#if LV_COLOR_DEPTH == 32
     if(display_fault || !area || !color_p ||
        !f469_dirty_valid(area->x1, area->y1, area->x2, area->y2)) {
         display_fault = 1;
@@ -124,32 +113,12 @@ static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * 
     } else if (!f469_dirty_add(&dirty, area->x1, area->y1, area->x2, area->y2)) {
         display_fault = 1;
     }
-#else
-    /*The most simple case (but also the slowest) to put all pixels to the screen one-by-one*/
-    uint16_t x, y;
-    for(y = area->y1; y <= area->y2; y++) {
-        for(x = area->x1; x <= area->x2; x++) {
-        	uint32_t color = lv_color_to32(color_p[0]);
-            BSP_LCD_DrawPixel(x, y, color);
-            color_p++;
-        }
-    }
-#endif    
+    
 
     /* IMPORTANT!!!
      * Inform the graphics library that you are ready with the flushing*/
     lv_disp_flush_ready(drv);
 }
-
-static void gpu_mem_blend(lv_disp_drv_t * drv, lv_color_t * dest, const lv_color_t * src, uint32_t length, lv_opa_t opa){
-
-}
-
-static void gpu_mem_fill(lv_disp_drv_t * disp_drv, lv_color_t * dest_buf, lv_coord_t dest_width,
-        const lv_area_t * fill_area, lv_color_t color){
-
-}
-
 
 /**************** touchpad ****************/
 
