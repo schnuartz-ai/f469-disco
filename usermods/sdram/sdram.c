@@ -26,16 +26,16 @@ typedef struct _mp_obj_sdram_ramdevice_t {
 STATIC mp_obj_t sdram_ramdevice_make_new(const mp_obj_type_t *type, 
                                         size_t n_args, size_t n_kw, 
                                         const mp_obj_t *args) {
-    mp_arg_check_num(n_args, n_kw, 0, 3, false);
+    mp_arg_check_num(n_args, n_kw, 0, 1, false);
     mp_obj_sdram_ramdevice_t *o = m_new_obj(mp_obj_sdram_ramdevice_t);
     o->base.type = type;
     o->start = SDRAM_START_ADDRESS;
     o->len = SDRAM_END_ADDRESS-SDRAM_START_ADDRESS;
-    if(n_args+n_kw > 0){
-        o->block_size = mp_obj_get_int(args[0]);
-    }else{
-        o->block_size = 512;
+    mp_int_t block_size = n_args ? mp_obj_get_int(args[0]) : 512;
+    if (block_size <= 0) {
+        mp_raise_ValueError("Block size must be positive");
     }
+    o->block_size = (size_t)block_size;
     return MP_OBJ_FROM_PTR(o);
 }
 
@@ -44,7 +44,37 @@ STATIC mp_obj_t sdram_ramdevice_copy(mp_obj_t self_in) {
     mp_obj_sdram_ramdevice_t *o = m_new_obj(mp_obj_sdram_ramdevice_t);
     mp_obj_sdram_ramdevice_t *self = MP_OBJ_TO_PTR(self_in);
     o->base.type = self->base.type;
+    o->start = self->start;
+    o->len = self->len;
+    o->block_size = self->block_size;
     return MP_OBJ_FROM_PTR(o);
+}
+
+STATIC size_t sdram_ramdevice_get_start(mp_obj_sdram_ramdevice_t *self,
+                                        mp_obj_t block_num_obj,
+                                        size_t buffer_len) {
+    mp_int_t block_num = mp_obj_get_int(block_num_obj);
+    if (self->block_size == 0 ||
+        self->start < SDRAM_START_ADDRESS ||
+        self->start > SDRAM_END_ADDRESS ||
+        self->len > SDRAM_END_ADDRESS - self->start) {
+        mp_raise_ValueError("Invalid SDRAM block device range");
+    }
+    if (block_num < 0) {
+        mp_raise_ValueError("Negative SDRAM block number");
+    }
+    if (buffer_len % self->block_size != 0) {
+        mp_raise_ValueError("Block buffer length is not aligned");
+    }
+
+    size_t block_count = self->len / self->block_size;
+    size_t block_offset = (size_t)block_num;
+    size_t buffer_blocks = buffer_len / self->block_size;
+    if (block_offset > block_count ||
+        buffer_blocks > block_count - block_offset) {
+        mp_raise_ValueError("SDRAM block range out of bounds");
+    }
+    return self->start + block_offset * self->block_size;
 }
 
 STATIC mp_obj_t sdram_ramdevice_readblocks(mp_obj_t self_in, 
@@ -53,11 +83,7 @@ STATIC mp_obj_t sdram_ramdevice_readblocks(mp_obj_t self_in,
     mp_obj_sdram_ramdevice_t *self = MP_OBJ_TO_PTR(self_in);
     mp_buffer_info_t buffer;
     mp_get_buffer_raise(buf, &buffer, MP_BUFFER_WRITE);
-    size_t start = self->start + mp_obj_get_int(block_num)*self->block_size;
-    if(start+buffer.len > SDRAM_END_ADDRESS){
-        mp_raise_ValueError("Outer space...");
-        return mp_const_none;
-    }
+    size_t start = sdram_ramdevice_get_start(self, block_num, buffer.len);
     memcpy(buffer.buf, (uint8_t *)start, buffer.len);
     return mp_const_none;
 }
@@ -68,11 +94,7 @@ STATIC mp_obj_t sdram_ramdevice_writeblocks(mp_obj_t self_in,
     mp_obj_sdram_ramdevice_t *self = MP_OBJ_TO_PTR(self_in);
     mp_buffer_info_t buffer;
     mp_get_buffer_raise(buf, &buffer, MP_BUFFER_READ);
-    size_t start = (self->start + mp_obj_get_int(block_num)*self->block_size);
-    if(start+buffer.len > SDRAM_END_ADDRESS){
-        mp_raise_ValueError("Outer space...");
-        return mp_const_none;
-    }
+    size_t start = sdram_ramdevice_get_start(self, block_num, buffer.len);
     memcpy((uint8_t *)start, buffer.buf, buffer.len);
     return mp_const_none;
 }
