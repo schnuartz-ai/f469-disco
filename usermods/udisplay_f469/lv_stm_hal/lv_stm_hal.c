@@ -7,6 +7,73 @@
 static lv_disp_drv_t disp_drv;
 static lv_disp_t * disp;
 
+/* Two 480x800 ARGB8888 frames end at 0xC02EE000, immediately before
+ * the separate Liquid proof workspace. The LVGL draw buffer and ramdisk
+ * begin at 0xC03EE000 and 0xC03FC800 respectively. */
+#define FRAME_BYTES (480u * 800u * 4u)
+#define DRAW_BUFFER_ADDR (0xC03EE000u)
+#define DRAW_BUFFER_PIXELS (LV_HOR_RES_MAX * 30u)
+#define DRAW_BUFFER_BYTES (DRAW_BUFFER_PIXELS * sizeof(lv_color_t))
+#define FRAME_A LCD_FB_START_ADDRESS
+#define FRAME_B (FRAME_A + FRAME_BYTES)
+#if LV_COLOR_DEPTH != 32 || LV_HOR_RES_MAX != 480 || LV_VER_RES_MAX != 800
+#error "The F469 double buffer requires a 480x800 ARGB8888 display"
+#endif
+extern LTDC_HandleTypeDef hltdc_eval;
+static uint32_t front_fb = FRAME_A;
+static uint32_t back_fb = FRAME_B;
+static int frame_dirty;
+static int display_fault;
+
+/* Synchronize the spare buffer after each flip. LVGL v6 draws partial
+ * rectangles, so both buffers must contain the same complete frame before
+ * the next refresh. DMA2D runs synchronously and never writes to scanout. */
+static int copy_front_to_back(void) {
+    return BSP_LCD_DrawBitmapRawTo(back_fb, 0, 0, BSP_LCD_GetXSize(),
+        BSP_LCD_GetYSize(), 32, (const void *)front_fb) == LCD_OK;
+}
+
+int tft_reset_buffers(void) {
+    front_fb = FRAME_A;
+    back_fb = FRAME_B;
+    frame_dirty = 0;
+    display_fault = !copy_front_to_back();
+    return !display_fault;
+}
+
+int tft_healthy(void) { return !display_fault; }
+
+int tft_present(void) {
+    if(display_fault) return 0;
+    if(!frame_dirty) return 1;
+
+    /* Program the shadow address, then request the hardware reload at the
+     * next vertical blank. Poll the reload bit rather than enabling a new
+     * IRQ; until it clears the old front buffer remains owned by LTDC. */
+    if(HAL_LTDC_SetAddress_NoReload(&hltdc_eval, back_fb,
+                                    LTDC_ACTIVE_LAYER_BACKGROUND) != HAL_OK) {
+        display_fault = 1;
+        return 0;
+    }
+    __DSB();
+    hltdc_eval.Instance->SRCR = LTDC_SRCR_VBR;
+    uint32_t started = HAL_GetTick();
+    while(hltdc_eval.Instance->SRCR & LTDC_SRCR_VBR) {
+        if((uint32_t)(HAL_GetTick() - started) >= 100) {
+            /* Ownership is unknown after a timeout. Never write either buffer
+             * again until the display is reinitialized. */
+            display_fault = 1;
+            return 0;
+        }
+    }
+    uint32_t old_front = front_fb;
+    front_fb = back_fb;
+    back_fb = old_front;
+    frame_dirty = 0;
+    if(!copy_front_to_back()) display_fault = 1;
+    return !display_fault;
+}
+
 /*These 3 functions are needed by LittlevGL*/
 static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p);
 static void gpu_mem_blend(lv_disp_drv_t * drv, lv_color_t * dest, const lv_color_t * src, uint32_t length, lv_opa_t opa);
@@ -19,11 +86,11 @@ void tft_init(){
     BSP_LCD_SelectLayer(LTDC_ACTIVE_LAYER_BACKGROUND);
     BSP_LCD_Clear(0xFFFFFFFF);
     BSP_LCD_SetBackColor(0xFFFFFFFF);
+    tft_reset_buffers();
 
-	// FIXME: try two full-screen buffers in SRAM
-	static lv_color_t disp_buf1[LV_HOR_RES_MAX * 30];
-	static lv_disp_buf_t buf;
-	lv_disp_buf_init(&buf, disp_buf1, NULL, LV_HOR_RES_MAX * 30);
+    // The draw buffer follows the separate Liquid proof workspace in SDRAM.
+    static lv_disp_buf_t buf;
+    lv_disp_buf_init(&buf, (lv_color_t *)DRAW_BUFFER_ADDR, NULL, DRAW_BUFFER_PIXELS);
 	lv_disp_drv_init(&disp_drv);
 
 
@@ -38,34 +105,28 @@ void tft_init(){
 
 }
 
-static void tft_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p){
-
-#if LV_COLOR_DEPTH == 32
-    /* Copy pixed data line by line using DMA */
-    uint8_t result = LCD_ERROR;
-
-    if(area->x2 >= area->x1 && area->y2 >= area->y1 && color_p) {
-      result = BSP_LCD_DrawBitmapRaw( area->x1, area->y1, 
-                                      area->x2 - area->x1 + 1, 
-                                      area->y2 - area->y1 + 1,
-                                      LV_COLOR_DEPTH, color_p );
-    }
-    if(result != LCD_OK) return;
-#else
-    /*The most simple case (but also the slowest) to put all pixels to the screen one-by-one*/
-    uint16_t x, y;
-    for(y = area->y1; y <= area->y2; y++) {
-        for(x = area->x1; x <= area->x2; x++) {
-        	uint32_t color = lv_color_to32(color_p[0]);
-            BSP_LCD_DrawPixel(x, y, color);
-            color_p++;
+static void tft_flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_p) {
+    if (display_fault || area->x1 < 0 || area->y1 < 0 ||
+        area->x2 < area->x1 || area->y2 < area->y1 ||
+        area->x2 >= LV_HOR_RES_MAX || area->y2 >= LV_VER_RES_MAX) {
+        display_fault = 1;
+    } else {
+        unsigned width = area->x2 - area->x1 + 1;
+        unsigned height = area->y2 - area->y1 + 1;
+        unsigned pixels = width * height; // both dimensions have been bounded
+        uintptr_t src = (uintptr_t)color_p;
+        if (pixels > DRAW_BUFFER_PIXELS || src < DRAW_BUFFER_ADDR ||
+            src % sizeof(*color_p) != 0 ||
+            src - DRAW_BUFFER_ADDR > DRAW_BUFFER_BYTES - pixels * sizeof(*color_p)) {
+            display_fault = 1;
+        } else if (BSP_LCD_DrawBitmapRawTo(back_fb, area->x1, area->y1, width,
+                height, LV_COLOR_DEPTH, color_p) != LCD_OK) {
+            display_fault = 1;
+        } else {
+            frame_dirty = 1;
         }
     }
-#endif    
-
-    /* IMPORTANT!!!
-     * Inform the graphics library that you are ready with the flushing*/
-    lv_disp_flush_ready(&disp_drv);
+    lv_disp_flush_ready(drv);
 }
 
 static void gpu_mem_blend(lv_disp_drv_t * drv, lv_color_t * dest, const lv_color_t * src, uint32_t length, lv_opa_t opa){

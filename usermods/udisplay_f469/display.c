@@ -6,9 +6,19 @@
 #include "lv_stm_hal.h"
 #include "stm32469i_discovery_lcd.h"
 
+/* A dead display task must never leave the signer running with a stale
+ * confirmation screen or queued touch events. Reset before returning control
+ * to the scheduler; if reset is unavailable, halt with interrupts disabled. */
+static void display_fault_reset(void) {
+    __disable_irq();
+    NVIC_SystemReset();
+    for (;;) { }
+}
+
 STATIC mp_obj_t display_init(){
     lv_init();
     tft_init();
+    if(!tft_healthy()) display_fault_reset();
     touchpad_init();
     return mp_const_none;
 }
@@ -16,8 +26,10 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_0(display_init_obj, display_init);
 
 STATIC mp_obj_t display_update(mp_obj_t dt_obj){
     uint32_t dt = mp_obj_get_int(dt_obj);
+    if(!tft_healthy()) display_fault_reset();
     lv_tick_inc(dt);
     lv_task_handler();
+    if(!tft_present()) display_fault_reset();
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(display_update_obj, display_update);
@@ -36,20 +48,22 @@ STATIC mp_obj_t display_off(){
 STATIC MP_DEFINE_CONST_FUN_OBJ_0(display_off_obj, display_off);
 
 STATIC mp_obj_t display_set_rotation(mp_obj_t rot_obj){
+    if(!tft_healthy()) display_fault_reset();
     int rot_int = mp_obj_get_int(rot_obj);
     if(rot_int < 0 || rot_int > 1){
         mp_raise_ValueError("Rotation can be 0 or 1");
         return mp_const_none;
     }
-    LCD_OrientationTypeDef rot = LCD_ORIENTATION_PORTRAIT;
     if(rot_int == 1){
-        rot = LCD_ORIENTATION_LANDSCAPE;
+        mp_raise_ValueError("Landscape rotation is not supported");
     }
+    LCD_OrientationTypeDef rot = LCD_ORIENTATION_PORTRAIT;
     BSP_LCD_InitEx(rot, 0);
     BSP_LCD_LayerDefaultInit(LTDC_ACTIVE_LAYER_BACKGROUND, LCD_FB_START_ADDRESS);
     BSP_LCD_SelectLayer(LTDC_ACTIVE_LAYER_BACKGROUND);
     BSP_LCD_Clear(0xFFFFFFFF);
     BSP_LCD_SetBackColor(0xFFFFFFFF);
+    if(!tft_reset_buffers()) display_fault_reset();
     return mp_const_none;
 }
 
